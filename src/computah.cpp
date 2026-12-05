@@ -3,10 +3,21 @@
 #include <SPI.h>
 #include <SD.h>
 
-// Globals (Fixed memory leaks by using static arrays instead of dynamic allocation)
-bool button_array[9] = {0};
-bool rising_edge[9] = {0};
-unsigned long last_debounce_time[9] = {0};
+// Mole buttons in solenoid order, followed by Start and Difficulty.
+constexpr uint8_t button_pins[] = {A0, A1, A2, A3, A4, A5, 9};
+constexpr uint8_t button_count = sizeof(button_pins) / sizeof(button_pins[0]);
+constexpr uint8_t start_button = 5;
+constexpr uint8_t difficulty_button = 6;
+constexpr unsigned long debounce_ms = 20;
+
+struct ButtonState {
+  bool last_reading;
+  bool pressed;
+  bool pressed_edge;
+  unsigned long last_change_ms;
+};
+
+ButtonState buttons[button_count] = {};
 
 int max_moles_up = 1;
 int time_to_hit = 5; // seconds
@@ -82,44 +93,21 @@ class LCD_Driver {
     }
 };
 
-// Reads from a 3 by 3 button matrix
-void read_buttons(bool btn_arr[], bool rise_edge[]) {
-  // 0-4 reserved for moles
-  // 7 reserved for start game
-  // 8 reserved for change difficulty
-  const int out[] = {A3, A2, A1};
-  const int in[] = {9, 8, 7};
-  
-  unsigned long current_time = millis();
+void read_buttons() {
+  const unsigned long now = millis();
+  for (uint8_t i = 0; i < button_count; ++i) {
+    ButtonState &button = buttons[i];
+    const bool reading = digitalRead(button_pins[i]) == HIGH;
+    button.pressed_edge = false;
 
-  for(int i = 0; i < 3; i++) {
-    digitalWrite(out[0], LOW);
-    digitalWrite(out[1], LOW);
-    digitalWrite(out[2], LOW);
+    if (reading != button.last_reading) {
+      button.last_reading = reading;
+      button.last_change_ms = now;
+    }
 
-    digitalWrite(out[i], HIGH);
-    
-    for(int j = 0; j < 3; j++) {
-      int index = 3 * i + j;
-      bool raw_reading = digitalRead(in[j]);
-
-      rise_edge[index] = false;
-
-      if (raw_reading == btn_arr[index]) {
-        last_debounce_time[index] = current_time;
-      }
-      else if ((current_time - last_debounce_time[index]) > 20) {
-        // Detect rising edge (LOW to HIGH transition)
-        if (raw_reading == HIGH) {
-          rise_edge[index] = true;
-        }
-
-        // Commit the new debounced state
-        btn_arr[index] = raw_reading;
-        
-        // Reset timer for next state change
-        last_debounce_time[index] = current_time;
-      }
+    if (reading != button.pressed && now - button.last_change_ms >= debounce_ms) {
+      button.pressed = reading;
+      button.pressed_edge = reading;
     }
   }
 }
@@ -146,7 +134,7 @@ void set_difficulty(int diff, int &max_moles, int &t_hit) {
   }
 }
 
-LCD_Driver lcd = LCD_Driver(A4, A5);
+LCD_Driver lcd(7, 8); // Arduino RX, TX
 
 void setup() {
   // Solenoid pins output configuration
@@ -156,15 +144,10 @@ void setup() {
   pinMode(5, OUTPUT);
   pinMode(6, OUTPUT);
 
-  // Matrix output pins
-  pinMode(A1, OUTPUT);
-  pinMode(A2, OUTPUT);
-  pinMode(A3, OUTPUT);
-
-  // Matrix input pins
-  pinMode(7, INPUT);
-  pinMode(8, INPUT);
-  pinMode(9, INPUT);
+  // Buttons are active high with external pull-down resistors.
+  for (uint8_t pin : button_pins) {
+    pinMode(pin, INPUT);
+  }
 
   lcd.begin();
 
@@ -175,19 +158,17 @@ void setup() {
     sd_available = append_log_row(header, sizeof(header) - 1);
   }
 
-  if (!sd_available) {
-    lcd.set_row(0);
-    lcd.print("SD Card Failed!");
-    while(1);
-  }
-  
   // Initial LCD display
   lcd.set_row(0);
   lcd.print("Difficulty: Easy");
+  if (!sd_available) {
+    lcd.set_row(1);
+    lcd.print("No SD logging");
+  }
 }
 
 void loop() {
-  read_buttons(button_array, rising_edge);
+  read_buttons();
 
   static unsigned long game_start_time = 0;
   static unsigned long last_spawn_time = 0;
@@ -198,7 +179,7 @@ void loop() {
 
   if (!playing) {
     // Handle difficulty switching and game start
-    if (rising_edge[8]) {
+    if (buttons[difficulty_button].pressed_edge) {
       if (difficulty == 3) {
         difficulty = 1;
       } else {
@@ -212,7 +193,7 @@ void loop() {
         case 3: lcd.print("Difficulty: Hard"); break;
       }
     } 
-    else if (rising_edge[7]) {
+    else if (buttons[start_button].pressed_edge) {
       playing = true;
       initialized_game = false;
     }
@@ -268,7 +249,7 @@ void loop() {
 
     // Check button hits and log reaction times
     for (int i = 0; i < 5; i++) {
-      if (mole_active[i] && rising_edge[i]) {
+      if (mole_active[i] && buttons[i].pressed_edge) {
         unsigned long reaction_time = current_time - mole_spawn_time[i];
         mole_active[i] = false;
         digitalWrite(i + 2, LOW); // Drop mole solenoid
