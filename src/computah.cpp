@@ -19,24 +19,32 @@ const int chipSelect = 10;
 const char eventLogFile[] = "events.csv";
 bool sd_available = false;
 
-// CSV columns: difficulty,event,mole,reaction_ms,game_time_ms
-void log_event(const char* event, int mole, long reaction_ms,
-               unsigned long game_time_ms) {
-  if (!sd_available) return;
+bool append_log_row(const char* row, size_t length) {
+  // Sync within write() so it reports SD errors before close().
+  File file = SD.open(eventLogFile, FILE_WRITE | O_SYNC);
+  if (!file) return false;
 
-  File file = SD.open(eventLogFile, FILE_WRITE);
-  if (!file) return;
-
-  file.print(difficulty);
-  file.print(',');
-  file.print(event);
-  file.print(',');
-  file.print(mole);
-  file.print(',');
-  if (reaction_ms >= 0) file.print(reaction_ms);
-  file.print(',');
-  file.println(game_time_ms);
+  bool saved = file.write(reinterpret_cast<const uint8_t*>(row), length) == length;
   file.close();
+  return saved;
+}
+
+// CSV columns: difficulty,event,mole,reaction_ms,game_time_ms
+bool log_event(const char* event, int mole, long reaction_ms,
+               unsigned long game_time_ms) {
+  if (!sd_available) return false;
+
+  char row[48];
+  int length;
+  if (reaction_ms >= 0) {
+    length = snprintf(row, sizeof(row), "%d,%s,%d,%ld,%lu\r\n",
+                      difficulty, event, mole, reaction_ms, game_time_ms);
+  } else {
+    length = snprintf(row, sizeof(row), "%d,%s,%d,,%lu\r\n",
+                      difficulty, event, mole, game_time_ms);
+  }
+  return length > 0 && static_cast<size_t>(length) < sizeof(row) &&
+         append_log_row(row, static_cast<size_t>(length));
 }
 
 // LCD Driver Class
@@ -163,13 +171,8 @@ void setup() {
   // Initialize the SD card and add the CSV header once.
   sd_available = SD.begin(chipSelect);
   if (sd_available && !SD.exists(eventLogFile)) {
-    File file = SD.open(eventLogFile, FILE_WRITE);
-    if (file) {
-      file.println("difficulty,event,mole,reaction_ms,game_time_ms");
-      file.close();
-    } else {
-      sd_available = false;
-    }
+    const char header[] = "difficulty,event,mole,reaction_ms,game_time_ms\r\n";
+    sd_available = append_log_row(header, sizeof(header) - 1);
   }
 
   if (!sd_available) {
@@ -191,6 +194,7 @@ void loop() {
   static bool mole_active[5] = {false, false, false, false, false};
   static unsigned long mole_spawn_time[5] = {0};
   static bool initialized_game = false;
+  static bool log_write_failed = false;
 
   if (!playing) {
     // Handle difficulty switching and game start
@@ -221,6 +225,7 @@ void loop() {
       set_difficulty(difficulty, max_moles_up, time_to_hit);
       game_start_time = current_time;
       last_spawn_time = current_time;
+      log_write_failed = false;
       
       for (int i = 0; i < 5; i++) {
         mole_active[i] = false;
@@ -241,10 +246,12 @@ void loop() {
       lcd.clear_screen();
       lcd.print("Session Complete");
       lcd.set_row(1);
-      if (sd_available) {
-        lcd.print("Data Saved to SD");
-      } else {
+      if (!sd_available) {
         lcd.print("No SD logging");
+      } else if (log_write_failed) {
+        lcd.print("SD write failed");
+      } else {
+        lcd.print("Data Saved to SD");
       }
       delay(3000);
 
@@ -266,7 +273,9 @@ void loop() {
         mole_active[i] = false;
         digitalWrite(i + 2, LOW); // Drop mole solenoid
 
-        log_event("HIT", i, reaction_time, current_time - game_start_time);
+        if (!log_event("HIT", i, reaction_time, current_time - game_start_time)) {
+          log_write_failed = true;
+        }
 
         // Display reaction time feedback on LCD
         lcd.clear_screen();
@@ -280,7 +289,9 @@ void loop() {
       if (mole_active[i] && (current_time - mole_spawn_time[i] > (unsigned long)(time_to_hit * 1000))) {
         mole_active[i] = false;
         digitalWrite(i + 2, LOW);
-        log_event("MISS", i, -1, current_time - game_start_time);
+        if (!log_event("MISS", i, -1, current_time - game_start_time)) {
+          log_write_failed = true;
+        }
       }
     }
 
