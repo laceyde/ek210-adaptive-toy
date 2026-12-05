@@ -45,7 +45,9 @@ class LCD_Driver {
     SoftwareSerial lcd_serial;
 
   public:
-    LCD_Driver(int rx_pin, int tx_pin): lcd_serial(rx_pin, tx_pin) {
+    LCD_Driver(int rx_pin, int tx_pin): lcd_serial(rx_pin, tx_pin) {}
+
+    void begin() {
       lcd_serial.begin(9600);
       delay(500);
     }
@@ -155,6 +157,8 @@ void setup() {
   pinMode(7, INPUT);
   pinMode(8, INPUT);
   pinMode(9, INPUT);
+
+  lcd.begin();
 
   // Initialize the SD card and add the CSV header once.
   sd_available = SD.begin(chipSelect);
