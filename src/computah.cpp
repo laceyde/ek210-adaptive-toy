@@ -307,8 +307,8 @@ void loop() {
       if (!mole_active[candidate]) {
         mole_active[candidate] = true;
         digitalWrite(candidate + 2, HIGH); // Raise solenoid (pins 2 to 6)
-        mole_spawn_time[candidate] = current_time;
-        last_mole_change_time = current_time;
+        mole_spawn_time[candidate] = millis();
+        last_mole_change_time = mole_spawn_time[candidate];
       }
     }
   }
