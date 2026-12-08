@@ -171,7 +171,7 @@ void loop() {
   read_buttons();
 
   static unsigned long game_start_time = 0;
-  static unsigned long last_spawn_time = 0;
+  static unsigned long last_mole_change_time = 0;
   static bool mole_active[5] = {false, false, false, false, false};
   static unsigned long mole_spawn_time[5] = {0};
   static bool initialized_game = false;
@@ -205,7 +205,7 @@ void loop() {
     if (!initialized_game) {
       set_difficulty(difficulty, max_moles_up, time_to_hit);
       game_start_time = current_time;
-      last_spawn_time = current_time;
+      last_mole_change_time = current_time;
       log_write_failed = false;
       
       for (int i = 0; i < 5; i++) {
@@ -253,6 +253,7 @@ void loop() {
         unsigned long reaction_time = current_time - mole_spawn_time[i];
         mole_active[i] = false;
         digitalWrite(i + 2, LOW); // Drop mole solenoid
+        last_mole_change_time = current_time;
 
         if (!log_event("HIT", i, reaction_time, current_time - game_start_time)) {
           log_write_failed = true;
@@ -270,6 +271,7 @@ void loop() {
       if (mole_active[i] && (current_time - mole_spawn_time[i] > (unsigned long)(time_to_hit * 1000))) {
         mole_active[i] = false;
         digitalWrite(i + 2, LOW);
+        last_mole_change_time = current_time;
         if (!log_event("MISS", i, -1, current_time - game_start_time)) {
           log_write_failed = true;
         }
@@ -282,8 +284,8 @@ void loop() {
       if (mole_active[i]) active_count++;
     }
 
-    // Spawn new moles
-    if (active_count < max_moles_up && (current_time - last_spawn_time > 1000)) {
+    // Wait at least a second after a mole drops before raising another.
+    if (active_count < max_moles_up && (current_time - last_mole_change_time > 1000)) {
       int candidate = random(0, 5);
       int attempts = 0;
       while (mole_active[candidate] && attempts < 5) {
@@ -294,7 +296,7 @@ void loop() {
         mole_active[candidate] = true;
         digitalWrite(candidate + 2, HIGH); // Raise solenoid (pins 2 to 6)
         mole_spawn_time[candidate] = current_time;
-        last_spawn_time = current_time;
+        last_mole_change_time = current_time;
       }
     }
   }
