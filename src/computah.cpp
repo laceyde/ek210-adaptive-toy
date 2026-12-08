@@ -159,6 +159,7 @@ void setup() {
   }
 
   // Initial LCD display
+  lcd.clear_screen();
   lcd.set_row(0);
   lcd.print("Difficulty: Easy");
   if (!sd_available) {
