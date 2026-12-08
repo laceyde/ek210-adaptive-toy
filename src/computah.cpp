@@ -176,6 +176,8 @@ void loop() {
   static unsigned long mole_spawn_time[5] = {0};
   static bool initialized_game = false;
   static bool log_write_failed = false;
+  static unsigned long total_reaction_time = 0;
+  static unsigned int hit_count = 0;
 
   if (!playing) {
     // Handle difficulty switching and game start
@@ -207,6 +209,8 @@ void loop() {
       game_start_time = current_time;
       last_mole_change_time = current_time;
       log_write_failed = false;
+      total_reaction_time = 0;
+      hit_count = 0;
       
       for (int i = 0; i < 5; i++) {
         mole_active[i] = false;
@@ -225,7 +229,13 @@ void loop() {
         digitalWrite(i + 2, LOW);
       }
       lcd.clear_screen();
-      lcd.print("Session Complete");
+      if (hit_count > 0) {
+        char buf[20];
+        snprintf(buf, sizeof(buf), "Avg: %lums", total_reaction_time / hit_count);
+        lcd.print(buf);
+      } else {
+        lcd.print("Avg: No hits");
+      }
       lcd.set_row(1);
       if (!sd_available) {
         lcd.print("No SD logging");
@@ -251,6 +261,8 @@ void loop() {
     for (int i = 0; i < 5; i++) {
       if (mole_active[i] && buttons[i].pressed_edge) {
         unsigned long reaction_time = current_time - mole_spawn_time[i];
+        total_reaction_time += reaction_time;
+        ++hit_count;
         mole_active[i] = false;
         digitalWrite(i + 2, LOW); // Drop mole solenoid
         last_mole_change_time = current_time;
